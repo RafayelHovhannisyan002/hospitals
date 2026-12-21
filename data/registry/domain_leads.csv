@@ -1969,6 +1969,7 @@ ccn,domains,source
 060119,uchealth.org,wikidata
 060124,commonspirit.org,sutton
 060125,adventhealth.com,osm
+060125,adventhealth.com,wikidata
 060126,bannerhealth.com,osm
 060126,bannerhealth.com,tpafs
 060128,uchealth.org,osm
@@ -2721,6 +2722,7 @@ ccn,domains,source
 100307,jaxhealth.com,osm
 100307,ascension.org,sutton
 100307,ascension.org,tpafs
+100307,jaxhealth.com,wikidata
 100313,kaiserpermanente.org ascension.org,sutton
 100313,ascension.org,tpafs
 100314,baptisthealth.net,osm
@@ -2909,6 +2911,7 @@ ccn,domains,source
 103055,encompasshealth.com sitecorecloud.io,sutton
 103064,encompasshealth.com sitecorecloud.io,sutton
 103065,orlando-rehabhospital.com,osm
+103067,ufhealthjax.org,wikidata
 103069,encompasshealth.com sitecorecloud.io,sutton
 103070,encompasshealth.com sitecorecloud.io,sutton
 103300,hopkinsallchildrens.org,osm
@@ -3237,6 +3240,7 @@ ccn,domains,source
 110779,irwincntyhospital.com,sutton
 111302,bleckleymemorial.com,osm
 111302,ezcost.info machine-readable-files.com,sutton
+111303,jaspermemorialhospital.org,inferred
 111303,jaspermemorialhospital.org,osm
 111303,gradyhealth.org,sutton
 111303,jaspermemorialhospital.org glh.org,tpafs
@@ -6969,6 +6973,7 @@ ccn,domains,source
 250167,methodisthealth.org,sutton
 250168,glmc.net,osm
 250168,umc.edu,sutton
+250172,highlandhillsmc.com,inferred
 250172,highlandhillsmc.com,osm
 250172,revenuemasters.com,sutton
 250172,deltahealthsystem.org,tpafs
@@ -9514,6 +9519,7 @@ ccn,domains,source
 363033,encompasshealth.com,tpafs
 363034,encompasshealth.com,sutton
 363034,encompasshealth.com,tpafs
+363035,summarehabhospital.com,inferred
 363035,summarehabhospital.com,tpafs
 363036,uhhospitals.org,tpafs
 363037,ohiohealth-rehab.com,osm
@@ -9853,6 +9859,7 @@ ccn,domains,source
 373033,mercy.net,osm
 373033,mercy.net,sutton
 373033,mercy.net,tpafs
+373034,healthcare.ascension.org,inferred
 373034,encompasshealth.com,tpafs
 373035,hospitalpriceindex.com,sutton
 373035,pamhealth.com,tpafs
@@ -13995,7 +14002,7 @@ ccn,domains,source
 670300,methodisthealthsystem.org,tpafs
 670309,texashealthmansfield.org,osm
 670309,texashealthmansfield.org adventhealth.com,sutton
-670309,texashealthmansfield.org,wikidata
+670309,texashealth.org,wikidata
 670310,setexaser.com,tpafs
 670314,24hrer.com patientpop.com,tpafs
 670320,adhealthcare.com,inferred
@@ -14120,6 +14127,7 @@ ccn,domains,source
 673079,encompasshealth.com sitecorecloud.io,sutton
 673079,encompasshealth.com,tpafs
 673081,texasrehabarlington.com,inferred
+673083,pamhealth.com,inferred
 673089,clearskyhealth.com,inferred
 673096,encompasshealth.com sitecorecloud.io,sutton
 673460,boomi.com,sutton
