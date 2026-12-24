@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Copy the price files from the project's S3 bucket to Harvard Dataverse.
 
-Planning the snapshot (no credentials needed):
+Planning the snapshot (no credentials needed for a local manifest):
   python3 scripts/dataverse_upload.py --manifest manifest.csv --dry-run
   python3 scripts/dataverse_upload.py --manifest manifest.csv --dry-run --state MA
 
@@ -9,6 +9,19 @@ Planning the snapshot (no credentials needed):
   and prints the .tar files the snapshot will upload: one per state, split into
   parts (CA-1.tar, CA-2.tar) when a state is over Dataverse's 2.5 GB limit, with
   each hospital's files kept in one part.
+
+Uploading the snapshot to a DRAFT dataset:
+  python3 scripts/dataverse_upload.py --manifest s3://hospital-price-transparency-uploads/mrf/manifest.csv \
+      --run --state MA --contact-email you@example.org
+  python3 scripts/dataverse_upload.py --manifest s3://hospital-price-transparency-uploads/mrf/manifest.csv \
+      --run --state MA --dataset-pid doi:10.7910/DVN/XXXX
+
+  For each planned .tar: downloads its gzipped files from S3, adds a
+  <state>/manifest.csv listing each file's CCN, source URL and SHA-256, uploads
+  the tar to the draft and checks its size and MD5 on Dataverse. A tar already
+  in the draft is skipped, so a run can be restarted. Hospitals too big for one
+  upload are listed and left out. Without --dataset-pid a new draft dataset is
+  created; pass its DOI on later runs to add to the same draft.
 
 Single-file test (the original test from #133):
 
@@ -44,9 +57,13 @@ Examples:
 """
 import argparse
 import csv
+import datetime
+import hashlib
+import io
 import json
 import os
 import sys
+import tarfile
 import tempfile
 
 
@@ -57,6 +74,8 @@ REGION = "us-east-1"
 
 DATAVERSE_FILE_LIMIT = 2_500_000_000
 TAR_BLOCK = 512
+PLAN_HEADROOM = 50_000_000   # room for long-name headers and each tar's manifest.csv
+HUB = "https://moqri-lab.org/hospitals/"
 READY = {"uploaded", "copied", "skipped"}
 
 
@@ -78,7 +97,7 @@ def read_manifest(lines):
     return list(rows.values())
 
 
-def plan_tars(rows, limit=DATAVERSE_FILE_LIMIT, states=None):
+def plan_tars(rows, limit=DATAVERSE_FILE_LIMIT - PLAN_HEADROOM, states=None):
     """Group files into one .tar per state, split into parts under the limit.
 
     A hospital's files always stay in the same part. Returns a list of
@@ -125,6 +144,67 @@ def print_plan(tars, too_big):
         print(f"TOO BIG for one upload: {state} {ccn} ({size / 1e9:.2f} GB gzipped)")
 
 
+def load_manifest(source, s3=None):
+    """Manifest rows from a local file or from s3://bucket/key."""
+    if source.startswith("s3://"):
+        bucket, key = source[len("s3://"):].split("/", 1)
+        body = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
+        return read_manifest(io.StringIO(body))
+    with open(source, newline="", encoding="utf-8") as f:
+        return read_manifest(f)
+
+
+# ---- Building a state .tar from S3 ----
+
+TAR_MANIFEST_FIELDS = ["ccn", "state", "file", "mrf_url", "bytes", "gz_bytes", "sha256"]
+
+
+def md5_of(path):
+    digest = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_tar(s3, bucket, plan, path):
+    """Write one planned .tar: each hospital's .gz file from S3 plus a manifest.csv.
+
+    Returns (size in bytes, MD5). Stops if a file in S3 has a different size
+    than the manifest says, or if the tar ends up over the Dataverse limit.
+    """
+    listing = io.StringIO()
+    writer = csv.DictWriter(listing, fieldnames=TAR_MANIFEST_FIELDS, lineterminator="\n")
+    writer.writeheader()
+
+    with tarfile.open(path, "w", format=tarfile.PAX_FORMAT) as tar:
+        for row in plan["rows"]:
+            name = f"{row['state']}/{row['ccn']}/{row['s3_key'].rsplit('/', 1)[-1]}"
+            with tempfile.TemporaryFile() as tmp:
+                s3.download_fileobj(bucket, row["s3_key"], tmp)
+                size = tmp.tell()
+                if size != int(row["gz_bytes"]):
+                    raise ValueError(f"{row['s3_key']}: S3 has {size:,} bytes, "
+                                     f"the manifest says {int(row['gz_bytes']):,}")
+                tmp.seek(0)
+                info = tarfile.TarInfo(name)
+                info.size = size
+                tar.addfile(info, tmp)
+            writer.writerow({"ccn": row["ccn"], "state": row["state"], "file": name,
+                             "mrf_url": row.get("mrf_url", ""), "bytes": row.get("bytes", ""),
+                             "gz_bytes": row["gz_bytes"], "sha256": row.get("sha256", "")})
+
+        data = listing.getvalue().encode("utf-8")
+        info = tarfile.TarInfo(f"{plan['state']}/manifest.csv")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+
+    size = os.path.getsize(path)
+    if size > DATAVERSE_FILE_LIMIT:
+        raise ValueError(f"{plan['name']} is {size:,} bytes, over the Dataverse limit")
+    return size, md5_of(path)
+
+
 def dv(method, path, token, **kw):
     import requests
     r = requests.request(method, SERVER + path,
@@ -139,11 +219,13 @@ def dv(method, path, token, **kw):
     return body["data"] if "data" in body else body
 
 
-def create_draft(token, contact_email, author):
+def create_draft(token, contact_email, author, title="Upload test (delete me)",
+                 description="Draft created by scripts/dataverse_upload.py to test "
+                             "copying a file from S3. Not for publication."):
     field = lambda name, value, multiple=False, cls="primitive": {
         "typeName": name, "multiple": multiple, "typeClass": cls, "value": value}
     meta = {"datasetVersion": {"metadataBlocks": {"citation": {"fields": [
-        field("title", "Upload test (delete me)"),
+        field("title", title),
         field("author", [{"authorName": field("authorName", author)}],
               True, "compound"),
         field("datasetContact", [{
@@ -151,9 +233,7 @@ def create_draft(token, contact_email, author):
             "datasetContactEmail": field("datasetContactEmail", contact_email),
         }], True, "compound"),
         field("dsDescription", [{"dsDescriptionValue": field(
-            "dsDescriptionValue",
-            "Draft created by scripts/dataverse_upload.py to test "
-            "copying a file from S3. Not for publication.")}], True, "compound"),
+            "dsDescriptionValue", description)}], True, "compound"),
         field("subject", ["Medicine, Health and Life Sciences"], True,
               "controlledVocabulary"),
     ]}}}}
@@ -162,12 +242,69 @@ def create_draft(token, contact_email, author):
     return data["persistentId"]
 
 
+# ---- Uploading to the draft dataset (never publishes) ----
+
+def draft_files(token, pid):
+    """Files in the draft dataset, by file name."""
+    files = dv("GET", f"/api/datasets/:persistentId/versions/:draft/files"
+               f"?persistentId={pid}", token)
+    return {x["dataFile"]["filename"]: x["dataFile"] for x in files}
+
+
+def upload_file(token, pid, path, name, description):
+    with open(path, "rb") as f:
+        dv("POST", f"/api/datasets/:persistentId/add?persistentId={pid}", token,
+           files={"file": (name, f, "application/x-tar")},
+           data={"jsonData": json.dumps({"description": description,
+                                         "restrict": "false"})})
+
+
+def upload_snapshot(tars, *, s3, bucket, token, pid, workdir):
+    """Build and upload each planned tar; skip tars already in the draft."""
+    existing = draft_files(token, pid)
+    for plan in tars:
+        name = plan["name"]
+        if name in existing:
+            print(f"{name}: already in the draft, skipped")
+            continue
+
+        path = os.path.join(workdir, name)
+        size, md5 = build_tar(s3, bucket, plan, path)
+        hospitals = len({r["ccn"] for r in plan["rows"]})
+        description = (f"Price files for {hospitals} hospitals in {plan['state']} "
+                       f"({len(plan['rows'])} files, each gzipped). "
+                       f"{plan['state']}/manifest.csv inside lists each file's CCN, "
+                       f"source URL and SHA-256.")
+        upload_file(token, pid, path, name, description)
+        os.remove(path)
+
+        info = draft_files(token, pid).get(name) or {}
+        checksum = info.get("checksum") or {}
+        if info.get("filesize") != size or checksum.get("value", md5) != md5:
+            sys.exit(f"{name}: the uploaded file does not match (size or MD5). "
+                     f"Delete it from the draft and run again.")
+        print(f"{name}: uploaded, {size:,} bytes, size and MD5 checked")
+
+
+def snapshot_description(date):
+    return (f"Machine-readable price files published by US hospitals under the "
+            f"CMS price transparency rule (45 CFR 180), downloaded from the links "
+            f"in the Hospital Price Transparency Hub catalog ({HUB}) on {date}. "
+            f"One .tar per state; each holds every hospital's file, gzipped, and a "
+            f"manifest.csv with its CCN, source URL and SHA-256.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--manifest",
-                    help="S3 downloader manifest (a local copy of mrf/manifest.csv)")
+                    help="S3 downloader manifest: a local copy, or s3://BUCKET/mrf/manifest.csv")
     ap.add_argument("--dry-run", action="store_true",
-                    help="print the .tar plan without connecting to S3 or Dataverse")
+                    help="print the .tar plan without uploading anything")
+    ap.add_argument("--run", action="store_true",
+                    help="build the tars and upload them to a draft dataset")
+    ap.add_argument("--snapshot-date", default=datetime.date.today().isoformat(),
+                    help="date in the new dataset's title (default: today)")
+    ap.add_argument("--workdir", help="folder for building tars (default: a temp folder)")
     ap.add_argument("--state", nargs="+", help="only these states, e.g. MA")
     ap.add_argument("--s3-key",
                     help="object in the bucket to copy, e.g. dataverse-test/test.csv")
@@ -179,11 +316,33 @@ def main():
     a = ap.parse_args()
 
     if a.manifest:
-        if not a.dry_run:
-            sys.exit("Only --dry-run is supported with --manifest so far.")
-        with open(a.manifest, newline="", encoding="utf-8") as f:
-            rows = read_manifest(f)
-        print_plan(*plan_tars(rows, states=a.state))
+        if a.dry_run == a.run:
+            sys.exit("With --manifest, choose --dry-run (plan only) or --run (upload).")
+        s3 = None
+        if a.manifest.startswith("s3://") or a.run:
+            import boto3
+            s3 = boto3.client("s3", region_name=REGION)
+        tars, too_big = plan_tars(load_manifest(a.manifest, s3), states=a.state)
+        print_plan(tars, too_big)
+        if a.dry_run:
+            return
+
+        token = os.environ.get("DATAVERSE_API_TOKEN")
+        if not token:
+            sys.exit("Set DATAVERSE_API_TOKEN first.")
+        if not a.dataset_pid and not a.contact_email:
+            sys.exit("--contact-email is needed to create the snapshot dataset.")
+        pid = a.dataset_pid or create_draft(
+            token, a.contact_email, a.author,
+            title=f"US hospital price transparency files, snapshot {a.snapshot_date}",
+            description=snapshot_description(a.snapshot_date))
+        print(f"Draft dataset: {pid}")
+
+        with tempfile.TemporaryDirectory(dir=a.workdir) as workdir:
+            upload_snapshot(tars, s3=s3, bucket=BUCKET, token=token, pid=pid,
+                            workdir=workdir)
+        print(f"View: {SERVER}/dataset.xhtml?persistentId={pid}&version=DRAFT")
+        print("Nothing was published. The draft stays private until it is reviewed.")
         return
 
     if not a.s3_key:
