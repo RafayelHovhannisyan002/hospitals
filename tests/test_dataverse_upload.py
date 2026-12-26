@@ -220,3 +220,33 @@ def test_run_needs_a_token(tmp_path, monkeypatch):
 
     with pytest.raises(SystemExit, match="DATAVERSE_API_TOKEN"):
         dv.main()
+
+def test_server_and_collection_options(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_dv(method, path, token, **kw):
+        calls.append((dv.SERVER, path))
+        if "/api/dataverses/" in path:
+            return {"persistentId": "doi:10.70122/FK2/TEST"}
+        if method == "GET":
+            return []
+        return {}
+
+    s3, rows = snapshot(("220001", "MA", b"aaa"))
+    path = tmp_path / "manifest.csv"
+    path.write_text(manifest([{k: r[k] for k in ("ccn", "state", "s3_key", "status", "gz_bytes")}
+                              for r in rows]).getvalue())
+    monkeypatch.setattr(dv, "dv", fake_dv)
+    monkeypatch.setenv("DATAVERSE_API_TOKEN", "t")
+    monkeypatch.setitem(__import__("sys").modules, "boto3",
+                        type("boto3", (), {"client": staticmethod(lambda *a, **k: s3)}))
+    monkeypatch.setattr("sys.argv", ["dataverse_upload.py", "--manifest", str(path), "--run",
+                                     "--server", "https://demo.dataverse.org/",
+                                     "--collection", "hpt-test", "--contact-email", "a@b.c"])
+    monkeypatch.setattr(dv, "upload_snapshot", lambda *a, **k: None)
+    try:
+        dv.main()
+    finally:
+        dv.SERVER, dv.COLLECTION = "https://dataverse.harvard.edu", "hospital-price-transparency"
+
+    assert calls[0] == ("https://demo.dataverse.org", "/api/dataverses/hpt-test/datasets")

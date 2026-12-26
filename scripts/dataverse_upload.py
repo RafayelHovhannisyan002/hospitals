@@ -16,6 +16,11 @@ Uploading the snapshot to a DRAFT dataset:
   python3 scripts/dataverse_upload.py --manifest s3://hospital-price-transparency-uploads/mrf/manifest.csv \
       --run --state MA --dataset-pid doi:10.7910/DVN/XXXX
 
+To test on another Dataverse server first, e.g. the demo server:
+python3 scripts/dataverse_upload.py --manifest s3://hospital-price-transparency-uploads/mrf/manifest.csv \
+    --run --state MA --server https://demo.dataverse.org --collection hpt-test \
+    --contact-email you@example.org
+
   For each planned .tar: downloads its gzipped files from S3, adds a
   <state>/manifest.csv listing each file's CCN, source URL and SHA-256, uploads
   the tar to the draft and checks its size and MD5 on Dataverse. A tar already
@@ -295,6 +300,7 @@ def snapshot_description(date):
 
 
 def main():
+    global SERVER, COLLECTION
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--manifest",
                     help="S3 downloader manifest: a local copy, or s3://BUCKET/mrf/manifest.csv")
@@ -306,6 +312,10 @@ def main():
                     help="date in the new dataset's title (default: today)")
     ap.add_argument("--workdir", help="folder for building tars (default: a temp folder)")
     ap.add_argument("--state", nargs="+", help="only these states, e.g. MA")
+    ap.add_argument("--server", default=SERVER,
+                    help=f"Dataverse server (default: {SERVER})")
+    ap.add_argument("--collection", default=COLLECTION,
+                    help=f"collection (dataverse) to create datasets in (default: {COLLECTION})")
     ap.add_argument("--s3-key",
                     help="object in the bucket to copy, e.g. dataverse-test/test.csv")
     ap.add_argument("--dataset-pid", help="existing draft dataset to add to")
@@ -314,6 +324,8 @@ def main():
     ap.add_argument("--cleanup", action="store_true",
                     help="delete the draft dataset afterwards")
     a = ap.parse_args()
+
+    SERVER, COLLECTION = a.server.rstrip("/"), a.collection
 
     if a.manifest:
         if a.dry_run == a.run:
