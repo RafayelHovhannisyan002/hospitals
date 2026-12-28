@@ -225,7 +225,8 @@ class ParallelS3(FakeS3):
         fileobj.seek(half)
         fileobj.write(data[half:])
         fileobj.seek(0)
-        fileobj.write(data[:half])          
+        fileobj.write(data[:half])          # position now ends mid-file
+
 
 def test_out_of_order_downloads_are_measured_by_their_real_size(tmp_path):
     s3, rows = snapshot(("220001", "MA", b"0123456789" * 1000))
@@ -405,3 +406,14 @@ def test_run_needs_a_snapshot_date(tmp_path, monkeypatch):
 
     with pytest.raises(SystemExit, match="--snapshot-date"):
         dv.main()
+
+
+def test_part_bytes_option_makes_smaller_parts(tmp_path, capsys, monkeypatch):
+    path = tmp_path / "manifest.csv"
+    path.write_text(manifest([row(f"2200{n:02d}", "MA", 30_000_000) for n in range(4)]).getvalue())
+    monkeypatch.setattr("sys.argv", ["dataverse_upload.py", "--manifest", str(path),
+                                     "--dry-run", "--part-bytes", "70000000"])
+    dv.main()
+
+    out = capsys.readouterr().out
+    assert "MA-1.tar" in out and "MA-2.tar" in out and "2 tar files" in out

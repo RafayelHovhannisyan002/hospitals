@@ -581,6 +581,9 @@ def main():
                     help="snapshot date (YYYY-MM-DD), needed with --run: dataset title, "
                          "manifests and tar mtimes; use the same date on every run")
     ap.add_argument("--workdir", help="folder for building tars (default: a temp folder)")
+    ap.add_argument("--part-bytes", type=int, default=PART_LIMIT,
+                    help=f"largest tar part in bytes (default and maximum: {PART_LIMIT:,}); "
+                         f"lower it for servers with a smaller upload limit, e.g. the demo")
     ap.add_argument("--state", nargs="+", help="only these states, e.g. MA")
     ap.add_argument("--server", default=SERVER,
                     help=f"Dataverse server (default: {SERVER})")
@@ -610,8 +613,10 @@ def main():
         if any(m.startswith("s3://") for m in a.manifest) or a.run:
             import boto3
             s3 = boto3.client("s3", region_name=REGION)
+        if not 10 * PART_ROOM < a.part_bytes <= PART_LIMIT:
+            sys.exit(f"--part-bytes must be between {10 * PART_ROOM:,} and {PART_LIMIT:,}.")
         rows = load_manifests(a.manifest, s3)
-        tars = plan_tars(rows, states=states)
+        tars = plan_tars(rows, limit=a.part_bytes, states=states)
         print_plan(tars, rows, states)
         if a.dry_run:
             return
