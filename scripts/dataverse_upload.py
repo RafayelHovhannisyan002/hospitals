@@ -237,9 +237,10 @@ def fetch_member(s3, bucket, member, out):
         for chunk in iter(lambda: body.read(1024 * 1024), b""):
             out.write(chunk)
     else:
-        s3.download_fileobj(bucket, key, out)
-    if out.tell() != member["size"]:
-        raise ValueError(f"{key}: S3 gave {out.tell():,} bytes, the manifest says "
+        s3.download_fileobj(bucket, key, out)   # writes chunks in parallel, out of order
+    size = out.seek(0, io.SEEK_END)
+    if size != member["size"]:
+        raise ValueError(f"{key}: S3 gave {size:,} bytes, the manifest says "
                          f"{member['size']:,}")
 
 

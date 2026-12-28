@@ -217,6 +217,26 @@ def test_split_pieces_join_back_with_cat(tmp_path):
     assert whole["mrf/CA/050001/prices.csv.gz"].hexdigest() == hashlib.sha256(data).hexdigest()
 
 
+class ParallelS3(FakeS3):
+    """Writes the last chunk first, like boto3's threaded download_fileobj."""
+
+    def download_fileobj(self, bucket, key, fileobj):
+        data, half = self.objects[key], len(self.objects[key]) // 2
+        fileobj.seek(half)
+        fileobj.write(data[half:])
+        fileobj.seek(0)
+        fileobj.write(data[:half])          
+
+def test_out_of_order_downloads_are_measured_by_their_real_size(tmp_path):
+    s3, rows = snapshot(("220001", "MA", b"0123456789" * 1000))
+    s3 = ParallelS3(s3.objects)
+    tars = dv.plan_tars(rows)
+    dv.build_tar(s3, "bucket", tars[0], tmp_path / "MA.tar")
+
+    with tarfile.open(tmp_path / "MA.tar") as tar:
+        assert tar.extractfile("MA/220001/prices.csv.gz").read() == b"0123456789" * 1000
+
+
 def test_build_tar_stops_when_s3_size_differs_from_the_manifest(tmp_path):
     s3, rows = snapshot(("220001", "MA", b"aaa"))
     rows[0]["gz_bytes"] = "10"
